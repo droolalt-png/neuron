@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import random
+import re
 import time
 import unittest
 from dataclasses import asdict
@@ -297,3 +298,24 @@ class CliTests(unittest.TestCase):
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("s2\t", result.stdout)
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_quick_start_example_runs(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        blocks = re.findall(r"```python\n(.*?)```", readme, re.S)
+        self.assertTrue(blocks, "README has no python code block")
+        old_cwd, old_path = os.getcwd(), list(sys.path)
+        out = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                os.chdir(d)
+                sys.path.insert(0, here)
+                with contextlib.redirect_stdout(out):
+                    exec(compile(blocks[0], "README.md", "exec"), {"__name__": "readme"})
+        finally:
+            os.chdir(old_cwd)
+            sys.path[:] = old_path
+        self.assertIn("rejected", out.getvalue())
