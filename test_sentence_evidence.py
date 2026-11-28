@@ -1,4 +1,5 @@
 import json
+import random
 import time
 import unittest
 from dataclasses import asdict
@@ -172,3 +173,81 @@ class SpeedTests(unittest.TestCase):
         for _ in range(1000):
             index.resolve(citation)
         self.assertLess(time.perf_counter() - start, 2.0)
+
+
+class CoverageTests(unittest.TestCase):
+    """Extra coverage added after the fixes; these passed on first run."""
+
+    def setUp(self):
+        self.index = SentenceIndex("src", "One. Two. Three.")
+
+    def cit(self, ids, **kw):
+        base = dict(source_id="src", content_hash=self.index.content_hash,
+                    sentence_ids=ids)
+        base.update(kw)
+        return SentenceCitation(**base)
+
+    def test_foreign_source_id_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(("s1",), source_id="other"))
+
+    def test_foreign_hash_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(("s1",), content_hash="0" * 64))
+
+    def test_reordered_ids_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(("s2", "s1")))
+
+    def test_repeated_ids_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(("s1", "s1")))
+
+    def test_unknown_id_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(("s9",)))
+
+    def test_empty_tuple_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve(self.cit(()))
+
+    def test_non_citation_rejected(self):
+        with self.assertRaises(ValueError):
+            self.index.resolve("s1")
+
+    def test_nonadjacent_ids_stay_separate(self):
+        spans = self.index.resolve(self.cit(("s1", "s3")))
+        self.assertEqual([s.text for s in spans], ["One.", "Three."])
+
+    def test_size_limit_rejects_and_creates_nothing(self):
+        with self.assertRaises(ValueError):
+            SentenceIndex("src", "x" * 11, max_characters=10)
+        self.assertEqual(len(SentenceIndex("src", "x" * 10, max_characters=10).sentences), 1)
+
+    def test_empty_inputs_rejected(self):
+        for source_id, content in [("", "x"), ("a", "   "), ("a", "")]:
+            with self.subTest(source_id=source_id, content=content):
+                with self.assertRaises(ValueError):
+                    SentenceIndex(source_id, content)
+
+    def test_fuzz_spans_match_source_slices(self):
+        rng = random.Random(20260101)
+        pieces = ["word", "Dr", "Fig", "No", "e.g", "3.14", ".", "!", "?", "...", "\"",
+                  "\n", "\r", "\r\n", " ", " ", "  ", "\t", "# ", "- ", "1. ",
+                  "é", "日本語", "😀", " ", " "]
+        for _ in range(300):
+            content = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 60)))
+            if not content.strip():
+                continue
+            index = SentenceIndex("fuzz", content)
+            previous_end = 0
+            for n, span in enumerate(index.sentences, 1):
+                self.assertEqual(span.sentence_id, f"s{n}")
+                self.assertEqual(span.text, content[span.start:span.end], repr(content))
+                self.assertTrue(span.text and not span.text[0].isspace()
+                                and not span.text[-1].isspace())
+                self.assertGreaterEqual(span.start, previous_end)
+                previous_end = span.end
+            if index.sentences:
+                ids = tuple(s.sentence_id for s in index.sentences)
+                self.assertEqual(len(index.resolve(index.cite(ids))), len(ids))
