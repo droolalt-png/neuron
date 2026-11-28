@@ -37,9 +37,9 @@ _BOUNDARY = re.compile(
     rf"|{_FIRST_NL}[ \t]*{_NL}"
     r"|\u2029"
     rf"|{_NL}(?=[ \t]*{_LIST_OR_HEADING})"
-    r"|(?:\A|(?<=[\n\r]))[ \t]*#{1,6}[ \t][^\r\n]*")
+    r"|(?:\A|(?<=[\n\r\u2029]))[ \t]*#{1,6}[ \t][^\r\n\u2029]*")
 # "1. item": the period after a number that starts a line is a list marker.
-_LIST_NUMBER = re.compile(r"(?:\A|(?<=[\n\r]))[ \t]*\d+$")
+_LIST_NUMBER = re.compile(r"(?:\A|(?<=[\n\r\u2029]))[ \t]*\d+$")
 
 # A single period right after one of these whole words does not end a sentence.
 _ABBREVIATIONS = ("Dr", "Mr", "Mrs", "Ms", "Prof", "Fig", "Figs", "Eq", "Eqs",

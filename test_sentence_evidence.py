@@ -59,7 +59,7 @@ class ParagraphBreakTests(unittest.TestCase):
         self.assertEqual(texts("First\n \t\nSecond"), ["First", "Second"])
 
     def test_paragraph_separator(self):
-        self.assertEqual(texts("First paragraph Second paragraph"),
+        self.assertEqual(texts("First paragraph\u2029Second paragraph"),
                          ["First paragraph", "Second paragraph"])
 
     def test_single_line_break_does_not_split(self):
@@ -112,6 +112,14 @@ class AbbreviationTests(unittest.TestCase):
 class MarkdownTests(unittest.TestCase):
     def test_heading_then_body(self):
         self.assertEqual(texts("# Title\nBody text here."), ["# Title", "Body text here."])
+
+    def test_heading_then_paragraph_separator(self):
+        self.assertEqual(texts("# Title\u2029First sentence. Second sentence."),
+                         ["# Title", "First sentence.", "Second sentence."])
+
+    def test_heading_after_paragraph_separator(self):
+        self.assertEqual(texts("Intro.\u2029# Title\nBody text."),
+                         ["Intro.", "# Title", "Body text."])
 
     def test_list_items(self):
         self.assertEqual(texts("Intro:\n- one\n- two"), ["Intro:", "- one", "- two"])
@@ -240,7 +248,7 @@ class CoverageTests(unittest.TestCase):
     def test_fuzz_spans_match_source_slices(self):
         rng = random.Random(20260101)
         pieces = ["word", "Dr", "Fig", "No", "e.g", "3.14", ".", "!", "?", "...", "\"",
-                  "\n", "\r", "\r\n", " ", " ", "  ", "\t", "# ", "- ", "1. ",
+                  "\n", "\r", "\r\n", "\u2029", " ", "  ", "\t", "# ", "- ", "1. ",
                   "é", "日本語", "😀", " ", " "]
         for _ in range(300):
             content = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 60)))
