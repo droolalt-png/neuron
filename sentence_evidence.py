@@ -2,6 +2,13 @@
 
 This is a deterministic sentence-like splitter, not a linguistic parser. Resolving
 a citation proves where its text came from, never that it supports a claim.
+
+Method versions: ``sentence-spans-v2`` (current) splits at paragraph breaks in
+any line-ending style, keeps common research abbreviations such as "Dr." and
+"Fig." intact, and starts new spans at Markdown headings and list items.
+``sentence-spans-v1`` did none of this, so the same text got different sentence
+IDs. Because IDs would silently point at other text, v1 citations are rejected
+rather than reinterpreted.
 """
 from __future__ import annotations
 
@@ -10,7 +17,7 @@ import hashlib
 import re
 
 
-METHOD = "sentence-spans-v1"
+METHOD = "sentence-spans-v2"
 # Split at paragraph breaks or terminal punctuation followed by whitespace.
 # A decimal point has no following whitespace and is therefore kept intact.
 _BOUNDARY = re.compile(r'''[.!?]+["'”’)]*(?=\s|$)|\n[ \t\r]*\n''')
@@ -92,9 +99,12 @@ class SentenceIndex:
         """
         if not isinstance(citation, SentenceCitation):
             raise ValueError("expected a SentenceCitation")
+        if citation.method != METHOD:
+            raise ValueError(f"unsupported citation method {citation.method!r}; "
+                             f"this index uses {METHOD!r} and cannot reinterpret it")
         if (citation.source_id != self.source_id or
-                citation.content_hash != self.content_hash or citation.method != METHOD):
-            raise ValueError("citation source version or method does not match")
+                citation.content_hash != self.content_hash):
+            raise ValueError("citation source version does not match")
         ids = citation.sentence_ids
         if not isinstance(ids, tuple) or not ids or any(type(i) is not str for i in ids):
             raise ValueError("sentence_ids must be a nonempty tuple of strings")
