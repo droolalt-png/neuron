@@ -1,4 +1,7 @@
+import json
+import time
 import unittest
+from dataclasses import asdict
 
 from sentence_evidence import METHOD, SentenceCitation, SentenceIndex
 
@@ -120,3 +123,52 @@ class MarkdownTests(unittest.TestCase):
 
     def test_crlf_markdown(self):
         self.assertEqual(texts("# T\r\nBody."), ["# T", "Body."])
+
+
+class SerializationTests(unittest.TestCase):
+    def setUp(self):
+        self.index = SentenceIndex("sample", "The pot is blue. The soil is dry. Done.")
+        self.citation = self.index.cite(("s1", "s3"))
+
+    def test_to_dict_uses_list(self):
+        d = self.citation.to_dict()
+        self.assertEqual(d["sentence_ids"], ["s1", "s3"])
+        self.assertEqual(set(d), {"source_id", "content_hash", "sentence_ids", "method"})
+
+    def test_json_round_trip_via_from_dict(self):
+        loaded = SentenceCitation.from_dict(json.loads(json.dumps(self.citation.to_dict())))
+        self.assertEqual(loaded, self.citation)
+        self.assertEqual([s.sentence_id for s in self.index.resolve(loaded)], ["s1", "s3"])
+
+    def test_asdict_json_splat_resolves(self):
+        loaded = SentenceCitation(**json.loads(json.dumps(asdict(self.citation))))
+        self.assertIsInstance(loaded.sentence_ids, tuple)
+        self.assertEqual(len(self.index.resolve(loaded)), 2)
+
+    def test_from_dict_rejects_bad_input(self):
+        good = self.citation.to_dict()
+        bad = [
+            "not a dict",
+            {k: v for k, v in good.items() if k != "method"},
+            {**good, "extra": 1},
+            {**good, "sentence_ids": "s1"},
+            {**good, "sentence_ids": [1]},
+            {**good, "source_id": 5},
+            {**good, "content_hash": None},
+        ]
+        for d in bad:
+            with self.subTest(d=d), self.assertRaises(ValueError):
+                SentenceCitation.from_dict(d)
+
+
+class SpeedTests(unittest.TestCase):
+    def test_resolve_is_fast_on_large_index(self):
+        # Performance coverage; added together with the fix (not failing-first).
+        content = " ".join(f"Word{n} here." for n in range(100_000))
+        index = SentenceIndex("big", content, max_characters=len(content))
+        self.assertEqual(len(index.sentences), 100_000)
+        citation = index.cite(("s77",))
+        start = time.perf_counter()
+        for _ in range(1000):
+            index.resolve(citation)
+        self.assertLess(time.perf_counter() - start, 2.0)

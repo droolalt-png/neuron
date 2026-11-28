@@ -71,6 +71,32 @@ class SentenceCitation:
     sentence_ids: tuple[str, ...]
     method: str = METHOD
 
+    def __post_init__(self) -> None:
+        # JSON has no tuples; accept a list so asdict -> json -> constructor works.
+        if isinstance(self.sentence_ids, list):
+            object.__setattr__(self, "sentence_ids", tuple(self.sentence_ids))
+
+    def to_dict(self) -> dict:
+        """JSON-ready form: ``sentence_ids`` becomes a list."""
+        return {"source_id": self.source_id, "content_hash": self.content_hash,
+                "sentence_ids": list(self.sentence_ids), "method": self.method}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SentenceCitation":
+        """Rebuild a citation from :meth:`to_dict` output; ValueError if malformed."""
+        if not isinstance(data, dict):
+            raise ValueError("citation must be a dict")
+        if set(data) != {"source_id", "content_hash", "sentence_ids", "method"}:
+            raise ValueError("citation keys must be exactly source_id, content_hash, "
+                             "sentence_ids, method")
+        ids = data["sentence_ids"]
+        if not isinstance(ids, (list, tuple)) or any(type(i) is not str for i in ids):
+            raise ValueError("sentence_ids must be a list of strings")
+        for key in ("source_id", "content_hash", "method"):
+            if type(data[key]) is not str:
+                raise ValueError(f"{key} must be a string")
+        return cls(data["source_id"], data["content_hash"], tuple(ids), data["method"])
+
 
 @dataclass(frozen=True)
 class SentenceIndex:
@@ -86,6 +112,7 @@ class SentenceIndex:
     max_characters: int = field(default=1_000_000, repr=False)
     content_hash: str = field(init=False)
     sentences: tuple[SentenceSpan, ...] = field(init=False)
+    _positions: dict[str, int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_id, str) or not self.source_id.strip():
@@ -118,6 +145,8 @@ class SentenceIndex:
                 append(match.end())
         append(len(self.content))
         object.__setattr__(self, "sentences", tuple(spans))
+        object.__setattr__(self, "_positions",
+                           {span.sentence_id: n for n, span in enumerate(spans)})
 
     def cite(self, sentence_ids: tuple[str, ...]) -> SentenceCitation:
         """Bind selected IDs to this source version and validate them immediately."""
@@ -142,7 +171,7 @@ class SentenceIndex:
         ids = citation.sentence_ids
         if not isinstance(ids, tuple) or not ids or any(type(i) is not str for i in ids):
             raise ValueError("sentence_ids must be a nonempty tuple of strings")
-        positions = {span.sentence_id: n for n, span in enumerate(self.sentences)}
+        positions = self._positions
         if any(i not in positions for i in ids):
             raise ValueError("unknown sentence id")
         selected = [positions[i] for i in ids]
