@@ -1,10 +1,16 @@
+import contextlib
+import io
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import random
 import time
 import unittest
 from dataclasses import asdict
 
-from sentence_evidence import METHOD, SentenceCitation, SentenceIndex
+from sentence_evidence import METHOD, main, SentenceCitation, SentenceIndex
 
 
 class CitationTests(unittest.TestCase):
@@ -251,3 +257,43 @@ class CoverageTests(unittest.TestCase):
             if index.sentences:
                 ids = tuple(s.sentence_id for s in index.sentences)
                 self.assertEqual(len(index.resolve(index.cite(ids))), len(ids))
+
+
+def run_main(argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(argv)
+    return code, out.getvalue()
+
+
+class CliTests(unittest.TestCase):
+    def test_demo(self):
+        code, out = run_main([])
+        self.assertEqual(code, 0)
+        self.assertIn("s2\t", out)
+        self.assertIn(METHOD, out)
+        self.assertIn("Resolved", out)
+
+    def test_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "paper.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Dr. Lee 日本 ran it. It worked.")
+            code, out = run_main([path])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "s1\tDr. Lee 日本 ran it.\ns2\tIt worked.\n")
+
+    def test_missing_file(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["/nonexistent/nope.txt"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("nope.txt", err.getvalue())
+
+    def test_python_dash_m(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for args in (["-m", "sentence_evidence"], ["sentence_evidence.py"]):
+            result = subprocess.run([sys.executable, *args], cwd=here,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("s2\t", result.stdout)

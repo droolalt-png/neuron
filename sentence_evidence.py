@@ -14,7 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 import re
+import sys
 
 
 METHOD = "sentence-spans-v2"
@@ -178,3 +180,49 @@ class SentenceIndex:
         if selected != sorted(set(selected)):
             raise ValueError("sentence ids must be unique and in source order")
         return tuple(self.sentences[n] for n in selected)
+
+
+_DEMO_TEXT = "The pot is blue. The soil is dry. Water it on Friday."
+
+
+def _demo() -> None:
+    index = SentenceIndex("demo", _DEMO_TEXT)
+    print(f"Source: {_DEMO_TEXT!r}")
+    for span in index.sentences:
+        print(f"{span.sentence_id}\t{span.text}")
+    citation = index.cite(("s2",))
+    print(f"\nCitation to s2 ({METHOD}):")
+    print(json.dumps(citation.to_dict(), indent=2))
+    for span in index.resolve(citation):
+        print(f"\nResolved {span.sentence_id} at characters {span.start}-{span.end}: "
+              f"{span.text!r}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``neuron-cite`` entry point: no arguments runs a demo; FILE lists its spans."""
+    args = sys.argv[1:] if argv is None else argv
+    if not args:
+        _demo()
+        return 0
+    usage = ("usage: neuron-cite [FILE]\n  no FILE: print a worked demo\n"
+             "  FILE: print 'ID<TAB>text' for each passage of the UTF-8 file")
+    if args in (["-h"], ["--help"]):
+        print(usage)
+        return 0
+    if len(args) != 1:
+        print(usage, file=sys.stderr)
+        return 2
+    try:
+        with open(args[0], encoding="utf-8", newline="") as handle:
+            content = handle.read()
+        index = SentenceIndex(args[0], content)
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        print(f"neuron-cite: {args[0]}: {error}", file=sys.stderr)
+        return 1
+    for span in index.sentences:
+        print(f"{span.sentence_id}\t{span.text}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
