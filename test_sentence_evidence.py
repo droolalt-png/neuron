@@ -56,3 +56,43 @@ class ParagraphBreakTests(unittest.TestCase):
 
     def test_single_crlf_does_not_split(self):
         self.assertEqual(texts("one\r\ntwo"), ["one\r\ntwo"])
+
+
+class AbbreviationTests(unittest.TestCase):
+    def test_dr(self):
+        self.assertEqual(texts("Dr. Smith arrived. He sat."),
+                         ["Dr. Smith arrived.", "He sat."])
+
+    def test_fig(self):
+        self.assertEqual(texts("See Fig. 2 for details. Next."),
+                         ["See Fig. 2 for details.", "Next."])
+
+    def test_eg(self):
+        self.assertEqual(texts("e.g. this works. Done."),
+                         ["e.g. this works.", "Done."])
+
+    def test_capitalized_variants(self):
+        self.assertEqual(len(texts("Cf. the table. Vs. the control. Done.")), 3)
+        self.assertEqual(len(texts("I.e. this one. Done.")), 2)
+
+    def test_no_before_digit_is_abbreviation(self):
+        self.assertEqual(texts("See No. 5 now. Done."), ["See No. 5 now.", "Done."])
+
+    def test_no_as_word_still_splits(self):
+        self.assertEqual(texts("The answer is No. Then we left."),
+                         ["The answer is No.", "Then we left."])
+
+    def test_whole_word_only(self):
+        # "Radio." ends in "io", "Condo." must not be treated as "Do"-like; and
+        # a word merely ending in an abbreviation ("Mundr.") is not one.
+        self.assertEqual(texts("It was Mundr. Then more."), ["It was Mundr.", "Then more."])
+        self.assertEqual(texts("Use Prof. Lee. Then go."), ["Use Prof. Lee.", "Then go."])
+
+    def test_all_listed_abbreviations(self):
+        for abbr in ["Dr", "Mr", "Mrs", "Ms", "Prof", "Fig", "Figs", "Eq", "Eqs",
+                     "Sec", "cf", "vs", "e.g", "i.e", "Cf", "Vs", "E.g", "I.e"]:
+            with self.subTest(abbr=abbr):
+                self.assertEqual(len(texts(f"A {abbr}. B end. C.")), 2)
+
+    def test_decimal_kept(self):
+        self.assertEqual(texts("Pi is 3.14 roughly. Ok."), ["Pi is 3.14 roughly.", "Ok."])

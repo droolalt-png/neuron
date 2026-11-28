@@ -26,6 +26,22 @@ _BOUNDARY = re.compile(
     r'''[.!?]+["'”’)]*(?=\s|$)'''
     rf"|{_FIRST_NL}[ \t]*{_NL}"  # blank line in LF, CRLF or CR style
     r"|\u2029")  # PARAGRAPH SEPARATOR
+# A single period right after one of these whole words does not end a sentence.
+_ABBREVIATIONS = ("Dr", "Mr", "Mrs", "Ms", "Prof", "Fig", "Figs", "Eq", "Eqs",
+                  "Sec", "cf", "vs", "e.g", "i.e", "Cf", "Vs", "E.g", "I.e")
+_ABBREVIATION_BEFORE = re.compile(
+    r"(?<![^\W\d_])(?:" + "|".join(re.escape(a) for a in _ABBREVIATIONS) + r")$")
+# "No." is an abbreviation only in "No. 5"; "The answer is No. Then..." splits.
+_NO_BEFORE = re.compile(r"(?<![^\W\d_])No$")
+_DIGIT_AFTER = re.compile(r"\s+\d")
+
+
+def _is_abbreviation(text: str, match: re.Match) -> bool:
+    if match.group() != ".":
+        return False
+    before = text[max(0, match.start() - 12):match.start()]  # bounded: avoids O(n^2)
+    return bool(_ABBREVIATION_BEFORE.search(before) or
+                (_NO_BEFORE.search(before) and _DIGIT_AFTER.match(text, match.end())))
 
 
 @dataclass(frozen=True)
@@ -86,7 +102,8 @@ class SentenceIndex:
             start = end
 
         for match in _BOUNDARY.finditer(self.content):
-            append(match.end())
+            if not _is_abbreviation(self.content, match):
+                append(match.end())
         append(len(self.content))
         object.__setattr__(self, "sentences", tuple(spans))
 
