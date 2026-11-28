@@ -20,7 +20,12 @@ import re
 METHOD = "sentence-spans-v2"
 # Split at paragraph breaks or terminal punctuation followed by whitespace.
 # A decimal point has no following whitespace and is therefore kept intact.
-_BOUNDARY = re.compile(r'''[.!?]+["'”’)]*(?=\s|$)|\n[ \t\r]*\n''')
+_NL = r"(?:\r\n|\n|\r)"
+_FIRST_NL = r"(?:\r\n|\n|\r(?!\n))"  # a CRLF pair is one break, not two
+_BOUNDARY = re.compile(
+    r'''[.!?]+["'”’)]*(?=\s|$)'''
+    rf"|{_FIRST_NL}[ \t]*{_NL}"  # blank line in LF, CRLF or CR style
+    r"|\u2029")  # PARAGRAPH SEPARATOR
 
 
 @dataclass(frozen=True)
