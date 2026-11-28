@@ -96,3 +96,27 @@ class AbbreviationTests(unittest.TestCase):
 
     def test_decimal_kept(self):
         self.assertEqual(texts("Pi is 3.14 roughly. Ok."), ["Pi is 3.14 roughly.", "Ok."])
+
+
+class MarkdownTests(unittest.TestCase):
+    def test_heading_then_body(self):
+        self.assertEqual(texts("# Title\nBody text here."), ["# Title", "Body text here."])
+
+    def test_list_items(self):
+        self.assertEqual(texts("Intro:\n- one\n- two"), ["Intro:", "- one", "- two"])
+
+    def test_list_marker_variants(self):
+        self.assertEqual(texts("a\n* b\n+ c\n1. d\n2) e"),
+                         ["a", "* b", "+ c", "1. d", "2) e"])
+
+    def test_heading_after_text(self):
+        self.assertEqual(texts("Body.\n## Next\nMore."), ["Body.", "## Next", "More."])
+
+    def test_hyphen_in_prose_is_not_a_list(self):
+        self.assertEqual(texts("one\n-two"), ["one\n-two"])
+
+    def test_hash_without_space_is_not_heading(self):
+        self.assertEqual(texts("one\n#hashtag"), ["one\n#hashtag"])
+
+    def test_crlf_markdown(self):
+        self.assertEqual(texts("# T\r\nBody."), ["# T", "Body."])

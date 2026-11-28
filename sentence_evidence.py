@@ -18,14 +18,24 @@ import re
 
 
 METHOD = "sentence-spans-v2"
-# Split at paragraph breaks or terminal punctuation followed by whitespace.
-# A decimal point has no following whitespace and is therefore kept intact.
+# Boundaries, in one pattern. Each match ends a span:
+#   1. terminal punctuation followed by whitespace (a decimal point such as 3.14
+#      has no following whitespace and is kept intact);
+#   2. a blank line in LF, CRLF or CR style, or U+2029 PARAGRAPH SEPARATOR;
+#   3. a single line break that is followed by a Markdown list item or heading;
+#   4. a whole Markdown heading line, so the heading ends at its line break.
 _NL = r"(?:\r\n|\n|\r)"
 _FIRST_NL = r"(?:\r\n|\n|\r(?!\n))"  # a CRLF pair is one break, not two
+_LIST_OR_HEADING = r"(?:#{1,6}|[-*+]|\d+[.)])[ \t]"
 _BOUNDARY = re.compile(
     r'''[.!?]+["'”’)]*(?=\s|$)'''
-    rf"|{_FIRST_NL}[ \t]*{_NL}"  # blank line in LF, CRLF or CR style
-    r"|\u2029")  # PARAGRAPH SEPARATOR
+    rf"|{_FIRST_NL}[ \t]*{_NL}"
+    r"|\u2029"
+    rf"|{_NL}(?=[ \t]*{_LIST_OR_HEADING})"
+    r"|(?:\A|(?<=[\n\r]))[ \t]*#{1,6}[ \t][^\r\n]*")
+# "1. item": the period after a number that starts a line is a list marker.
+_LIST_NUMBER = re.compile(r"(?:\A|(?<=[\n\r]))[ \t]*\d+$")
+
 # A single period right after one of these whole words does not end a sentence.
 _ABBREVIATIONS = ("Dr", "Mr", "Mrs", "Ms", "Prof", "Fig", "Figs", "Eq", "Eqs",
                   "Sec", "cf", "vs", "e.g", "i.e", "Cf", "Vs", "E.g", "I.e")
@@ -39,6 +49,8 @@ _DIGIT_AFTER = re.compile(r"\s+\d")
 def _is_abbreviation(text: str, match: re.Match) -> bool:
     if match.group() != ".":
         return False
+    if _LIST_NUMBER.search(text, max(0, match.start() - 12), match.start()):
+        return True
     before = text[max(0, match.start() - 12):match.start()]  # bounded: avoids O(n^2)
     return bool(_ABBREVIATION_BEFORE.search(before) or
                 (_NO_BEFORE.search(before) and _DIGIT_AFTER.match(text, match.end())))
