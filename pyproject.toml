@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuron-sentence-evidence"
+version = "0.2.0"
+description = "Exact, version-bound sentence citations for source text."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+neuron-cite = "sentence_evidence:main"
+
+[tool.setuptools]
+py-modules = ["sentence_evidence"]
