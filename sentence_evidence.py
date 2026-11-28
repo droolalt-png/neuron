@@ -1,0 +1,107 @@
+"""Exact, version-bound citation spans; opt-in and independent of model policy.
+
+This is a deterministic sentence-like splitter, not a linguistic parser. Resolving
+a citation proves where its text came from, never that it supports a claim.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import re
+
+
+METHOD = "sentence-spans-v1"
+# Split at paragraph breaks or terminal punctuation followed by whitespace.
+# A decimal point has no following whitespace and is therefore kept intact.
+_BOUNDARY = re.compile(r'''[.!?]+["'”’)]*(?=\s|$)|\n[ \t\r]*\n''')
+
+
+@dataclass(frozen=True)
+class SentenceSpan:
+    sentence_id: str
+    start: int
+    end: int
+    text: str
+
+
+@dataclass(frozen=True)
+class SentenceCitation:
+    source_id: str
+    content_hash: str
+    sentence_ids: tuple[str, ...]
+    method: str = METHOD
+
+
+@dataclass(frozen=True)
+class SentenceIndex:
+    """Immutable index over one exact UTF-8 source version.
+
+    Offsets are Python character indices, not UTF-8 byte positions. Short IDs are
+    local to this index; persist the citation's source/hash/method with those IDs.
+    No normalization or truncation occurs. Size limits reject the entire input.
+    """
+
+    source_id: str
+    content: str = field(repr=False)
+    max_characters: int = field(default=1_000_000, repr=False)
+    content_hash: str = field(init=False)
+    sentences: tuple[SentenceSpan, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source_id, str) or not self.source_id.strip():
+            raise ValueError("source_id must be nonempty")
+        if not isinstance(self.content, str) or not self.content.strip():
+            raise ValueError("source content must be nonempty")
+        if type(self.max_characters) is not int or self.max_characters <= 0:
+            raise ValueError("max_characters must be a positive integer")
+        if len(self.content) > self.max_characters:
+            raise ValueError("source exceeds character limit; no partial index created")
+        object.__setattr__(self, "content_hash", hashlib.sha256(
+            self.content.encode("utf-8")).hexdigest())
+        spans: list[SentenceSpan] = []
+        start = 0
+
+        def append(end: int) -> None:
+            nonlocal start
+            left, right = start, end
+            while left < right and self.content[left].isspace():
+                left += 1
+            while right > left and self.content[right - 1].isspace():
+                right -= 1
+            if left < right:
+                spans.append(SentenceSpan(f"s{len(spans) + 1}", left, right,
+                                          self.content[left:right]))
+            start = end
+
+        for match in _BOUNDARY.finditer(self.content):
+            append(match.end())
+        append(len(self.content))
+        object.__setattr__(self, "sentences", tuple(spans))
+
+    def cite(self, sentence_ids: tuple[str, ...]) -> SentenceCitation:
+        """Bind selected IDs to this source version and validate them immediately."""
+        citation = SentenceCitation(self.source_id, self.content_hash, sentence_ids)
+        self.resolve(citation)
+        return citation
+
+    def resolve(self, citation: SentenceCitation) -> tuple[SentenceSpan, ...]:
+        """Return exact spans, rejecting stale, foreign, empty or ambiguous refs.
+
+        Selection order must match source order. Nonadjacent spans stay separate:
+        no invented ellipsis or quotation crossing omitted text is returned.
+        """
+        if not isinstance(citation, SentenceCitation):
+            raise ValueError("expected a SentenceCitation")
+        if (citation.source_id != self.source_id or
+                citation.content_hash != self.content_hash or citation.method != METHOD):
+            raise ValueError("citation source version or method does not match")
+        ids = citation.sentence_ids
+        if not isinstance(ids, tuple) or not ids or any(type(i) is not str for i in ids):
+            raise ValueError("sentence_ids must be a nonempty tuple of strings")
+        positions = {span.sentence_id: n for n, span in enumerate(self.sentences)}
+        if any(i not in positions for i in ids):
+            raise ValueError("unknown sentence id")
+        selected = [positions[i] for i in ids]
+        if selected != sorted(set(selected)):
+            raise ValueError("sentence ids must be unique and in source order")
+        return tuple(self.sentences[n] for n in selected)
