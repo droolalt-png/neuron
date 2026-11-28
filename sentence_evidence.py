@@ -12,9 +12,12 @@ rather than reinterpreted.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 
@@ -46,6 +49,10 @@ _ABBREVIATION_BEFORE = re.compile(
 # "No." is an abbreviation only in "No. 5"; "The answer is No. Then..." splits.
 _NO_BEFORE = re.compile(r"(?<![^\W\d_])No$")
 _DIGIT_AFTER = re.compile(r"\s+\d")
+# "et al." continues the sentence before "(2021)", "[3]", a lowercase word or a number;
+# before a capital letter it ends the sentence ("... Smith et al. We then left.").
+_ET_AL_BEFORE = re.compile(r"(?<![^\W\d_])et al$")
+_ET_AL_CONTINUES = re.compile(r"\s*[(\[a-z0-9]")
 
 
 def _is_abbreviation(text: str, match: re.Match) -> bool:
@@ -54,6 +61,8 @@ def _is_abbreviation(text: str, match: re.Match) -> bool:
     if _LIST_NUMBER.search(text, max(0, match.start() - 12), match.start()):
         return True
     before = text[max(0, match.start() - 12):match.start()]  # bounded: avoids O(n^2)
+    if _ET_AL_BEFORE.search(before) and _ET_AL_CONTINUES.match(text, match.end()):
+        return True
     return bool(_ABBREVIATION_BEFORE.search(before) or
                 (_NO_BEFORE.search(before) and _DIGIT_AFTER.match(text, match.end())))
 
@@ -117,9 +126,13 @@ class SentenceIndex:
     _positions: dict[str, int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.source_id, str) or not self.source_id.strip():
+        if not isinstance(self.source_id, str):
+            raise TypeError("source_id must be a str")
+        if not isinstance(self.content, str):
+            raise TypeError("source content must be a str")
+        if not self.source_id.strip():
             raise ValueError("source_id must be nonempty")
-        if not isinstance(self.content, str) or not self.content.strip():
+        if not self.content.strip():
             raise ValueError("source content must be nonempty")
         if type(self.max_characters) is not int or self.max_characters <= 0:
             raise ValueError("max_characters must be a positive integer")
@@ -150,8 +163,29 @@ class SentenceIndex:
         object.__setattr__(self, "_positions",
                            {span.sentence_id: n for n, span in enumerate(spans)})
 
-    def cite(self, sentence_ids: tuple[str, ...]) -> SentenceCitation:
-        """Bind selected IDs to this source version and validate them immediately."""
+    @classmethod
+    def from_file(cls, path, source_id: str | None = None,
+                  max_characters: int = 1_000_000) -> "SentenceIndex":
+        """Index a UTF-8 file exactly as stored.
+
+        The file is read with ``newline=""`` so CRLF and CR line endings are kept
+        and the hash covers the exact characters. ``source_id`` defaults to the
+        file name. Invalid UTF-8 raises ValueError.
+        """
+        path = os.fspath(path)
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                content = handle.read()
+        except UnicodeDecodeError as error:
+            raise ValueError(f"{path} is not valid UTF-8: {error}") from error
+        return cls(source_id if source_id is not None else os.path.basename(path),
+                   content, max_characters)
+
+    def cite(self, sentence_ids: Iterable[str]) -> SentenceCitation:
+        """Bind selected IDs to this source version and validate them immediately.
+
+        ``sentence_ids`` may be a tuple or a list; a list is stored as a tuple.
+        """
         citation = SentenceCitation(self.source_id, self.content_hash, sentence_ids)
         self.resolve(citation)
         return citation
@@ -167,15 +201,20 @@ class SentenceIndex:
         if citation.method != METHOD:
             raise ValueError(f"unsupported citation method {citation.method!r}; "
                              f"this index uses {METHOD!r} and cannot reinterpret it")
-        if (citation.source_id != self.source_id or
-                citation.content_hash != self.content_hash):
-            raise ValueError("citation source version does not match")
+        if citation.source_id != self.source_id:
+            raise ValueError(f"citation is for source {citation.source_id!r} "
+                             f"but this index is {self.source_id!r}")
+        if citation.content_hash != self.content_hash:
+            raise ValueError("source text has changed since this citation was made "
+                             "(hash mismatch); re-index and cite again")
         ids = citation.sentence_ids
         if not isinstance(ids, tuple) or not ids or any(type(i) is not str for i in ids):
             raise ValueError("sentence_ids must be a nonempty tuple of strings")
         positions = self._positions
-        if any(i not in positions for i in ids):
-            raise ValueError("unknown sentence id")
+        for i in ids:
+            if i not in positions:
+                last = f"s1\u2013s{len(self.sentences)}" if self.sentences else "no sentences"
+                raise ValueError(f"unknown sentence id {i!r} (this index has {last})")
         selected = [positions[i] for i in ids]
         if selected != sorted(set(selected)):
             raise ValueError("sentence ids must be unique and in source order")
@@ -198,26 +237,28 @@ def _demo() -> None:
               f"{span.text!r}")
 
 
+def _parser() -> argparse.ArgumentParser:
+    return argparse.ArgumentParser(
+        prog="neuron-cite",
+        usage="neuron-cite [-h] [FILE]",
+        description="With no FILE, print a short worked demo (index, cite, resolve). "
+                    "With FILE, print 'ID<TAB>text' for each passage of that UTF-8 file.",
+        epilog="Examples: neuron-cite    |    neuron-cite paper.txt")
+
+
 def main(argv: list[str] | None = None) -> int:
     """``neuron-cite`` entry point: no arguments runs a demo; FILE lists its spans."""
-    args = sys.argv[1:] if argv is None else argv
-    if not args:
+    parser = _parser()
+    parser.add_argument("file", metavar="FILE", nargs="?",
+                        help="UTF-8 text file to split (omit for the demo)")
+    args = parser.parse_args(argv)  # exits 0 for --help, 2 for bad usage
+    if args.file is None:
         _demo()
         return 0
-    usage = ("usage: neuron-cite [FILE]\n  no FILE: print a worked demo\n"
-             "  FILE: print 'ID<TAB>text' for each passage of the UTF-8 file")
-    if args in (["-h"], ["--help"]):
-        print(usage)
-        return 0
-    if len(args) != 1:
-        print(usage, file=sys.stderr)
-        return 2
     try:
-        with open(args[0], encoding="utf-8", newline="") as handle:
-            content = handle.read()
-        index = SentenceIndex(args[0], content)
-    except (OSError, UnicodeDecodeError, ValueError) as error:
-        print(f"neuron-cite: {args[0]}: {error}", file=sys.stderr)
+        index = SentenceIndex.from_file(args.file)
+    except (OSError, ValueError) as error:
+        print(f"neuron-cite: {error}", file=sys.stderr)
         return 1
     for span in index.sentences:
         print(f"{span.sentence_id}\t{span.text}")

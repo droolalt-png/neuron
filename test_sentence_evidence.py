@@ -318,4 +318,112 @@ class ReadmeTests(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
             sys.path[:] = old_path
-        self.assertIn("rejected", out.getvalue())
+        self.assertIn("rejected: source text has changed", out.getvalue())
+        self.assertIn("hash mismatch", out.getvalue())
+
+
+class Round2Tests(unittest.TestCase):
+    def write(self, data, name="paper.txt"):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        path = os.path.join(d, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    # from_file
+    def test_from_file_preserves_crlf_and_default_id(self):
+        path = self.write(b"One.\r\n\r\nTwo.\r\n")
+        index = SentenceIndex.from_file(path)
+        self.assertEqual(index.source_id, "paper.txt")
+        self.assertIn("\r\n", index.content)
+        again = SentenceIndex.from_file(path)
+        self.assertEqual(index.content_hash, again.content_hash)
+        self.assertEqual(again.resolve(index.cite(("s2",)))[0].text, "Two.")
+
+    def test_from_file_source_id_and_limit(self):
+        path = self.write(b"Hello there.")
+        self.assertEqual(SentenceIndex.from_file(path, source_id="mine").source_id, "mine")
+        with self.assertRaises(ValueError):
+            SentenceIndex.from_file(path, max_characters=3)
+
+    def test_from_file_bad_utf8_mentions_utf8(self):
+        path = self.write(b"caf\xe9 is good.")
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            SentenceIndex.from_file(path)
+
+    # cite accepts a list
+    def test_cite_accepts_list(self):
+        index = SentenceIndex("x", "One. Two.")
+        self.assertEqual(index.cite(["s1", "s2"]).sentence_ids, ("s1", "s2"))
+
+    # type errors
+    def test_wrong_types_raise_type_error(self):
+        for source_id, content in [("x", None), (None, "text."), (5, "text."),
+                                   ("x", b"bytes.")]:
+            with self.subTest(source_id=source_id, content=content):
+                with self.assertRaises(TypeError):
+                    SentenceIndex(source_id, content)
+
+    # et al.
+    def test_et_al_followed_by_paren_or_lowercase_or_digit(self):
+        for text in ["Jones et al. (2021) reported it.", "Jones et al. [3] reported it.",
+                     "Jones et al. reported it.", "Jones et al. 2021 reported it."]:
+            with self.subTest(text=text):
+                self.assertEqual(texts(text), [text])
+
+    def test_et_al_before_capital_splits(self):
+        self.assertEqual(texts("by Smith et al. We then left."),
+                         ["by Smith et al.", "We then left."])
+
+    def test_al_without_et_splits(self):
+        self.assertEqual(texts("It is Al. then more."), ["It is Al.", "then more."])
+        self.assertEqual(texts("the total al. (x) done."), ["the total al.", "(x) done."])
+
+    # messages
+    def test_message_foreign_source(self):
+        a = SentenceIndex("A", "One. Two.")
+        b = SentenceIndex("B", "One. Two.")
+        with self.assertRaisesRegex(ValueError, "citation is for source 'A' but this index is 'B'"):
+            b.resolve(a.cite(("s1",)))
+
+    def test_message_hash_mismatch(self):
+        a = SentenceIndex("A", "One. Two.")
+        b = SentenceIndex("A", "One. Three.")
+        with self.assertRaisesRegex(ValueError, r"source text has changed since this "
+                                    r"citation was made \(hash mismatch\); re-index and cite again"):
+            b.resolve(a.cite(("s1",)))
+
+    def test_message_unknown_id(self):
+        index = SentenceIndex("A", "One. Two. Three. Four.")
+        with self.assertRaisesRegex(ValueError, "unknown sentence id 's9' "
+                                    r"\(this index has s1.s4\)"):
+            index.cite(("s9",))
+
+    # CLI
+    def test_help_exits_zero_with_both_forms(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
+            main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("FILE", out.getvalue())
+        self.assertIn("demo", out.getvalue())
+
+    def test_cli_too_many_args_exit_2(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            main(["a", "b"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_cli_crlf_file_exact(self):
+        path = self.write(b"One.\r\n\r\nTwo.\r\n")
+        code, out = run_main([path])
+        self.assertEqual(out, "s1\tOne.\ns2\tTwo.\n")
+
+    def test_cli_bad_utf8(self):
+        path = self.write(b"\xff\xfe bad")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main([path])
+        self.assertEqual(code, 1)
+        self.assertIn("UTF-8", err.getvalue())
